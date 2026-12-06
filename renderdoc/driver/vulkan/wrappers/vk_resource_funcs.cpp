@@ -979,6 +979,8 @@ void WrappedVulkan::vkFreeMemory(VkDevice device, VkDeviceMemory memory, const V
           [memrecord](const VkResourceRecord *record) { return record->HasParent(memrecord); });
     }
 
+    RetireDescriptorHeapMemory(wrapped->id);
+
     // artificially extend the lifespan of buffer device address memory or buffers, to ensure their
     // opaque capture address isn't re-used before the capture completes
     {
@@ -1076,6 +1078,11 @@ void WrappedVulkan::ProcessMap(VkDeviceMemory memory, VkDeviceSize offset, VkDev
                                           : RDCMIN(memrecord->Length - offset, size);
 
     *ppData = realData + misalignedOffset;
+    {
+      SCOPED_LOCK(m_DescriptorHeapLock);
+      uint64_t callerMapSize = state.mapSize >= misalignedOffset ? (state.mapSize - misalignedOffset) : 0;
+      m_HeapMappings.push_back({uintptr_t(*ppData), callerMapSize, offset + misalignedOffset, GetResID(memory)});
+    }
 
     if(state.mapCoherent)
     {
@@ -1180,6 +1187,9 @@ bool WrappedVulkan::SerialiseUnmap(SerialiserType &ser, VkDeviceMemory memory, u
     }
   }
 
+  if(IsReplayingAndReading() && MapData && memory != VK_NULL_HANDLE && MapSize > 0)
+    OverlayHeapBytes(GetResID(memory), MapOffset, MapSize, MapData);
+
   return true;
 }
 
@@ -1192,6 +1202,7 @@ void WrappedVulkan::ProcessUnmap(VkDevice device, VkDeviceMemory mem, const VkMe
   if(IsCaptureMode(m_State))
   {
     ResourceId id = GetResID(mem);
+    ForgetHeapMapping(id);
 
     VkResourceRecord *memrecord = GetRecord(mem);
 
@@ -1566,6 +1577,7 @@ bool WrappedVulkan::Serialise_vkFlushMappedMemoryRanges(SerialiserType &ser, VkD
 
   if(IsReplayingAndReading() && MappedData && MemRange.memory != VK_NULL_HANDLE && MemRange.size > 0)
   {
+    OverlayHeapBytes(GetResID(MemRange.memory), MemRange.offset, memRangeSize, MappedData);
     const VulkanCreationInfo::Memory &memInfo = m_CreationInfo.m_Memory[GetResID(MemRange.memory)];
     if((m_PhysicalDeviceData.memProps.memoryTypes[memInfo.memoryTypeIndex].propertyFlags &
         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == 0)

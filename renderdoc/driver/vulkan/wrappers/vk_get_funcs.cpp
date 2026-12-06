@@ -1188,6 +1188,13 @@ void WrappedVulkan::vkGetPhysicalDeviceMultisamplePropertiesEXT(
                                                   pMultisampleProperties);
 }
 
+VkDeviceSize WrappedVulkan::vkGetPhysicalDeviceDescriptorSizeEXT(VkPhysicalDevice physicalDevice,
+                                                                 VkDescriptorType descriptorType)
+{
+  return ObjDisp(physicalDevice)
+      ->GetPhysicalDeviceDescriptorSizeEXT(Unwrap(physicalDevice), descriptorType);
+}
+
 VkResult WrappedVulkan::vkGetPhysicalDeviceCalibrateableTimeDomainsEXT(
     VkPhysicalDevice physicalDevice, uint32_t *pTimeDomainCount, VkTimeDomainKHR *pTimeDomains)
 {

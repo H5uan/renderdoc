@@ -556,6 +556,7 @@
   DeclExt(EXT_image_compression_control);              \
   DeclExt(EXT_image_compression_control_swapchain);    \
   DeclExt(EXT_descriptor_buffer);                      \
+  DeclExt(EXT_descriptor_heap);                        \
   DeclExt(KHR_map_memory2);                            \
   DeclExt(KHR_present_wait2);                          \
   DeclExt(EXT_fragment_density_map_offset);            \
@@ -707,6 +708,7 @@
   CheckExt(EXT_image_compression_control, VKXX);              \
   CheckExt(EXT_image_compression_control_swapchain, VKXX);    \
   CheckExt(EXT_descriptor_buffer, VKXX);                      \
+  CheckExt(EXT_descriptor_heap, VKXX);                        \
   CheckExt(KHR_map_memory2, VK14);                            \
   CheckExt(KHR_present_wait2, VKXX);                          \
   CheckExt(EXT_fragment_density_map_offset, VKXX);            \
@@ -765,6 +767,7 @@
   HookInitExtension(EXT_acquire_drm_display, AcquireDrmDisplayEXT);                                  \
   HookInitExtension(EXT_acquire_drm_display, GetDrmDisplayEXT);                                      \
   HookInitExtension(KHR_calibrated_timestamps, GetPhysicalDeviceCalibrateableTimeDomainsKHR);        \
+  HookInitExtension(EXT_descriptor_heap, GetPhysicalDeviceDescriptorSizeEXT);                        \
   HookInitExtension_PhysDev_Win32();                                                                 \
   HookInitExtension_PhysDev_Linux();                                                                 \
   HookInitExtension_PhysDev_Android();                                                               \
@@ -1083,6 +1086,11 @@
   HookInitExtension(EXT_shader_object, CreateShadersEXT);                                            \
   HookInitExtension(EXT_shader_object, DestroyShaderEXT);                                            \
   HookInitExtension(EXT_shader_object, GetShaderBinaryDataEXT);                                      \
+  HookInitExtension(EXT_descriptor_heap, WriteSamplerDescriptorsEXT);                                \
+  HookInitExtension(EXT_descriptor_heap, WriteResourceDescriptorsEXT);                               \
+  HookInitExtension(EXT_descriptor_heap, CmdBindSamplerHeapEXT);                                     \
+  HookInitExtension(EXT_descriptor_heap, CmdBindResourceHeapEXT);                                    \
+  HookInitExtension(EXT_descriptor_heap, CmdPushDataEXT);                                            \
   HookInitExtension(KHR_ray_tracing_pipeline, CmdSetRayTracingPipelineStackSizeKHR);                 \
   HookInitExtension(KHR_ray_tracing_pipeline, CmdTraceRaysIndirectKHR);                              \
   HookInitExtension(KHR_ray_tracing_pipeline, CmdTraceRaysKHR);                                      \
@@ -2195,6 +2203,19 @@
               const VkDrawIndirectCount2InfoKHR *, pInfo);                                           \
   HookDefine2(void, vkCmdDrawIndirectCount2KHR, VkCommandBuffer, commandBuffer,                      \
               const VkDrawIndirectCount2InfoKHR *, pInfo);                                           \
+  HookDefine4(VkResult, vkWriteSamplerDescriptorsEXT, VkDevice, device, uint32_t, samplerCount,      \
+              const VkSamplerCreateInfo *, pSamplers, const VkHostAddressRangeEXT *, pDescriptors);   \
+  HookDefine4(VkResult, vkWriteResourceDescriptorsEXT, VkDevice, device, uint32_t, resourceCount,    \
+              const VkResourceDescriptorInfoEXT *, pResources,                                       \
+              const VkHostAddressRangeEXT *, pDescriptors);                                           \
+  HookDefine2(void, vkCmdBindSamplerHeapEXT, VkCommandBuffer, commandBuffer,                         \
+              const VkBindHeapInfoEXT *, pBindInfo);                                                 \
+  HookDefine2(void, vkCmdBindResourceHeapEXT, VkCommandBuffer, commandBuffer,                         \
+              const VkBindHeapInfoEXT *, pBindInfo);                                                 \
+  HookDefine2(void, vkCmdPushDataEXT, VkCommandBuffer, commandBuffer,                                \
+              const VkPushDataInfoEXT *, pPushDataInfo);                                             \
+  HookDefine2(VkDeviceSize, vkGetPhysicalDeviceDescriptorSizeEXT, VkPhysicalDevice, physicalDevice,  \
+              VkDescriptorType, descriptorType);                                                     \
   HookDefine4(VkResult, vkCreateAccelerationStructure2KHR, VkDevice, device,                         \
               const VkAccelerationStructureCreateInfo2KHR *, pCreateInfo,                            \
               const VkAllocationCallbacks *, pAllocator, VkAccelerationStructureKHR *,               \

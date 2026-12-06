@@ -3665,6 +3665,507 @@ void WrappedVulkan::vkGetDescriptorEXT(VkDevice device, const VkDescriptorGetInf
   }
 }
 
+void WrappedVulkan::ForgetHeapMapping(ResourceId memory)
+{
+  SCOPED_LOCK(m_DescriptorHeapLock);
+  for(size_t i = 0; i < m_HeapMappings.size();)
+  {
+    if(m_HeapMappings[i].memory == memory)
+      m_HeapMappings.erase(i);
+    else
+      ++i;
+  }
+}
+
+void WrappedVulkan::LocateHeapWrite(const VkHostAddressRangeEXT &dst, ResourceId &memory, uint64_t &offset)
+{
+  SCOPED_LOCK(m_DescriptorHeapLock);
+  for(const HeapMapping &map : m_HeapMappings)
+  {
+    uintptr_t address = uintptr_t(dst.address);
+    if(address >= map.begin)
+    {
+      uint64_t rel = uint64_t(address - map.begin);
+      if(dst.size == 0 ? (rel < map.size) : (rel <= map.size && dst.size <= map.size - rel))
+      {
+        memory = map.memory;
+        offset = map.offset + rel;
+        break;
+      }
+    }
+  }
+}
+
+bool WrappedVulkan::ReplayHeapWrite(VkDevice device, ResourceId memory, uint64_t offset,
+                                    const bytebuf &data)
+{
+  if(memory == ResourceId() || data.empty())
+    return true; // descriptor generated into ordinary application host storage
+  VkDeviceMemory mem = GetResourceManager()->GetHandle<VkDeviceMemory>(memory);
+  if(mem == VK_NULL_HANDLE)
+    return false;
+  ResourceId memId = GetResID(mem);
+  auto &info = m_CreationInfo.m_Memory[memId];
+  if(offset > info.allocSize || data.size() > info.allocSize - offset)
+    return false;
+  if(m_HasSubmit)
+  {
+    FlushQ();
+    m_HasSubmit = false;
+  }
+  byte *ptr = NULL;
+  VkResult ret = ObjDisp(device)->MapMemory(Unwrap(device), Unwrap(mem), 0, VK_WHOLE_SIZE, 0,
+                                            (void **)&ptr);
+  if(ret != VK_SUCCESS)
+    return false;
+  memcpy(ptr + offset, data.data(), data.size());
+  if((m_PhysicalDeviceData.memProps.memoryTypes[info.memoryTypeIndex].propertyFlags &
+      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == 0)
+  {
+    uint64_t atomSize = RDCMAX(uint64_t(1), uint64_t(m_PhysicalDeviceData.props.limits.nonCoherentAtomSize));
+    uint64_t flushOffset = offset - (offset % atomSize);
+    uint64_t endOffset = offset + uint64_t(data.size());
+    uint64_t rem = endOffset % atomSize;
+    uint64_t flushEnd = rem == 0 ? endOffset : RDCMIN(endOffset + (atomSize - rem), info.allocSize);
+    VkDeviceSize flushSize = flushEnd >= info.allocSize ? VK_WHOLE_SIZE : VkDeviceSize(flushEnd - flushOffset);
+    VkMappedMemoryRange range = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, Unwrap(mem),
+                                 VkDeviceSize(flushOffset), flushSize};
+    ret = ObjDisp(device)->FlushMappedMemoryRanges(Unwrap(device), 1, &range);
+  }
+  ObjDisp(device)->UnmapMemory(Unwrap(device), Unwrap(mem));
+
+  auto &slots = m_ReplayHeapBytes[memId];
+  const uint64_t writeEnd = offset + uint64_t(data.size());
+  rdcarray<rdcpair<uint64_t, bytebuf>> preservedFragments;
+  for(auto it = slots.begin(); it != slots.end();)
+  {
+    const uint64_t itStart = it->first;
+    const uint64_t itEnd = itStart + uint64_t(it->second.size());
+    if(itStart < writeEnd && offset < itEnd)
+    {
+      if(itStart < offset)
+      {
+        bytebuf prefix(it->second.data(), size_t(offset - itStart));
+        preservedFragments.push_back({itStart, prefix});
+      }
+      if(itEnd > writeEnd)
+      {
+        bytebuf suffix(it->second.data() + size_t(writeEnd - itStart), size_t(itEnd - writeEnd));
+        preservedFragments.push_back({writeEnd, suffix});
+      }
+      it = slots.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+  for(const auto &frag : preservedFragments)
+    slots[frag.first] = frag.second;
+  slots[offset] = data;
+  return ret == VK_SUCCESS;
+}
+
+// Coherent memory diffs can cover only a few bytes of a slot. Preserve the corresponding
+// portion of its replay-device encoding when the captured mapped bytes are uploaded.
+void WrappedVulkan::OverlayHeapBytes(ResourceId memory, uint64_t offset, uint64_t size, byte *destination)
+{
+  auto it = m_ReplayHeapBytes.find(memory);
+  if(it == m_ReplayHeapBytes.end()) return;
+  for(const auto &slot : it->second)
+  {
+    uint64_t start = RDCMAX(offset, slot.first);
+    uint64_t end = RDCMIN(offset + size, slot.first + uint64_t(slot.second.size()));
+    if(start < end)
+      memcpy(destination + (start - offset), slot.second.data() + (start - slot.first), size_t(end - start));
+  }
+}
+
+static size_t ResourceDescriptorPatchSize(const VkResourceDescriptorInfoEXT *info)
+{
+  size_t memSize = GetNextPatchSize(info);
+  if((info->type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+      info->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+      info->type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) &&
+     info->data.pImage)
+  {
+    memSize += GetNextPatchSize(info->data.pImage);
+    if(info->data.pImage->pView)
+      memSize += GetNextPatchSize(info->data.pImage->pView);
+  }
+  else if((info->type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+           info->type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) &&
+          info->data.pTexelBuffer)
+  {
+    memSize += GetNextPatchSize(info->data.pTexelBuffer);
+  }
+  return memSize;
+}
+
+static VkResourceDescriptorInfoEXT UnwrapResourceDescriptorInto(CaptureState state, byte *&tempMem,
+                                                                const VkResourceDescriptorInfoEXT *info)
+{
+  VkResourceDescriptorInfoEXT *ret = UnwrapStructAndChain(state, tempMem, info);
+  if((info->type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+      info->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+      info->type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) &&
+     info->data.pImage)
+  {
+    VkImageDescriptorInfoEXT *outImage = UnwrapStructAndChain(state, tempMem, info->data.pImage);
+    if(info->data.pImage->pView)
+      outImage->pView = UnwrapStructAndChain(state, tempMem, info->data.pImage->pView);
+    ret->data.pImage = outImage;
+  }
+  else if((info->type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+           info->type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) &&
+          info->data.pTexelBuffer)
+  {
+    ret->data.pTexelBuffer = UnwrapStructAndChain(state, tempMem, info->data.pTexelBuffer);
+  }
+  return *ret;
+}
+
+template <>
+VkResourceDescriptorInfoEXT WrappedVulkan::UnwrapInfo(const VkResourceDescriptorInfoEXT *info)
+{
+  byte *tempMem = GetTempMemory(ResourceDescriptorPatchSize(info));
+  return UnwrapResourceDescriptorInto(m_State, tempMem, info);
+}
+
+template <typename SerialiserType>
+bool WrappedVulkan::Serialise_vkWriteSamplerDescriptorsEXT(SerialiserType &ser, VkDevice device,
+                                                           uint32_t samplerCount,
+                                                           const VkSamplerCreateInfo *pSamplers,
+                                                           const VkHostAddressRangeEXT *pDescriptors)
+{
+  SERIALISE_ELEMENT(device);
+  SERIALISE_ELEMENT(samplerCount);
+  SERIALISE_ELEMENT_ARRAY(pSamplers, samplerCount).Important();
+  rdcarray<uint64_t> descriptorSizes;
+  descriptorSizes.resize(samplerCount);
+  rdcarray<ResourceId> memories, buffers;
+  rdcarray<uint64_t> offsets, bufferOffsets;
+  memories.resize(samplerCount);
+  offsets.resize(samplerCount);
+  for(uint32_t i = 0; i < samplerCount; ++i)
+  {
+    if(!ser.IsReading())
+      descriptorSizes[i] = pDescriptors[i].size;
+    SERIALISE_ELEMENT(descriptorSizes[i]);
+    if(ser.VersionAtLeast(0x21))
+    {
+      if(ser.IsWriting())
+        LocateHeapWrite(pDescriptors[i], memories[i], offsets[i]);
+      SERIALISE_ELEMENT(memories[i]);
+      SERIALISE_ELEMENT(offsets[i]);
+    }
+  }
+
+  Serialise_DebugMessages(ser);
+  SERIALISE_CHECK_READ_ERRORS();
+
+  if(IsReplayingAndReading())
+  {
+    size_t totalMemSize = 0;
+    for(uint32_t i = 0; i < samplerCount; ++i)
+      if(memories[i] != ResourceId())
+        totalMemSize += GetNextPatchSize(&pSamplers[i]);
+    if(totalMemSize == 0)
+      return true;
+
+    byte *tempMem = GetTempMemory(totalMemSize);
+    rdcarray<VkSamplerCreateInfo> unwrappedSamplers;
+    rdcarray<uint32_t> mappedIndices;
+    for(uint32_t i = 0; i < samplerCount; ++i)
+    {
+      if(memories[i] == ResourceId())
+        continue;
+      unwrappedSamplers.push_back(*UnwrapStructAndChain(m_State, tempMem, &pSamplers[i]));
+      mappedIndices.push_back(i);
+    }
+
+    rdcarray<bytebuf> outputData;
+    rdcarray<VkHostAddressRangeEXT> outputRanges;
+    outputData.resize(mappedIndices.size());
+    outputRanges.resize(mappedIndices.size());
+    for(size_t k = 0; k < mappedIndices.size(); ++k)
+    {
+      outputData[k].resize((size_t)descriptorSizes[mappedIndices[k]]);
+      outputRanges[k] = {outputData[k].data(), outputData[k].size()};
+    }
+    VkResult ret = ObjDisp(device)->WriteSamplerDescriptorsEXT(
+        Unwrap(device), (uint32_t)unwrappedSamplers.size(), unwrappedSamplers.data(),
+        outputRanges.data());
+    for(size_t k = 0; k < mappedIndices.size(); ++k)
+    {
+      uint32_t i = mappedIndices[k];
+      if(ret != VK_SUCCESS || !ReplayHeapWrite(device, memories[i], offsets[i], outputData[k]))
+      {
+        SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed, "Failed to restore a descriptor heap slot");
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+VkResult WrappedVulkan::vkWriteSamplerDescriptorsEXT(VkDevice device, uint32_t samplerCount,
+                                                     const VkSamplerCreateInfo *pSamplers,
+                                                     const VkHostAddressRangeEXT *pDescriptors)
+{
+  SCOPED_DBG_SINK();
+  size_t totalMemSize = 0;
+  for(uint32_t i = 0; i < samplerCount; ++i)
+    totalMemSize += GetNextPatchSize(&pSamplers[i]);
+  byte *tempMem = totalMemSize ? GetTempMemory(totalMemSize) : NULL;
+  rdcarray<VkSamplerCreateInfo> unwrappedSamplers;
+  for(uint32_t i = 0; i < samplerCount; ++i)
+    unwrappedSamplers.push_back(*UnwrapStructAndChain(m_State, tempMem, &pSamplers[i]));
+
+  VkResult ret;
+  SERIALISE_TIME_CALL(ret = ObjDisp(device)->WriteSamplerDescriptorsEXT(
+                          Unwrap(device), samplerCount, unwrappedSamplers.data(), pDescriptors));
+
+  SCOPED_READLOCK(m_CapTransitionLock);
+  if(IsCaptureMode(m_State))
+  {
+    CACHE_THREAD_SERIALISER();
+    for(uint32_t i = 0; i < samplerCount; ++i)
+    {
+      SCOPED_SERIALISE_CHUNK(VulkanChunk::vkWriteSamplerDescriptorsEXT);
+      Serialise_vkWriteSamplerDescriptorsEXT(ser, device, 1, &pSamplers[i], &pDescriptors[i]);
+      RecordDescriptorHeapWrite(pDescriptors[i], ResourceId(), scope.Get());
+    }
+  }
+  return ret;
+}
+
+static const VkDeviceAddressRangeEXT *DescriptorBufferAddressRange(
+    const VkResourceDescriptorInfoEXT &desc)
+{
+  if(desc.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || desc.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+    return desc.data.pAddressRange;
+  if((desc.type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+      desc.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) &&
+     desc.data.pTexelBuffer)
+    return &desc.data.pTexelBuffer->addressRange;
+  return NULL;
+}
+
+template <typename SerialiserType>
+bool WrappedVulkan::Serialise_vkWriteResourceDescriptorsEXT(SerialiserType &ser, VkDevice device,
+                                                            uint32_t resourceCount,
+                                                            const VkResourceDescriptorInfoEXT *pResources,
+                                                            const VkHostAddressRangeEXT *pDescriptors)
+{
+  SERIALISE_ELEMENT(device);
+  SERIALISE_ELEMENT(resourceCount);
+  SERIALISE_ELEMENT_ARRAY(pResources, resourceCount).Important();
+  rdcarray<uint64_t> descriptorSizes;
+  descriptorSizes.resize(resourceCount);
+  rdcarray<ResourceId> memories, buffers;
+  rdcarray<uint64_t> offsets, bufferOffsets;
+  memories.resize(resourceCount);
+  offsets.resize(resourceCount);
+  buffers.resize(resourceCount);
+  bufferOffsets.resize(resourceCount);
+  for(uint32_t i = 0; i < resourceCount; ++i)
+  {
+    if(!ser.IsReading())
+      descriptorSizes[i] = pDescriptors[i].size;
+    SERIALISE_ELEMENT(descriptorSizes[i]);
+    if(ser.VersionAtLeast(0x21))
+    {
+      if(ser.IsWriting())
+        LocateHeapWrite(pDescriptors[i], memories[i], offsets[i]);
+      SERIALISE_ELEMENT(memories[i]);
+      SERIALISE_ELEMENT(offsets[i]);
+      if(ser.IsWriting())
+      {
+        const VkDeviceAddressRangeEXT *range = DescriptorBufferAddressRange(pResources[i]);
+        if(range && range->address != 0)
+          GetResIDFromAddr(range->address, buffers[i], bufferOffsets[i]);
+      }
+      SERIALISE_ELEMENT(buffers[i]);
+      SERIALISE_ELEMENT(bufferOffsets[i]);
+    }
+  }
+
+  Serialise_DebugMessages(ser);
+  SERIALISE_CHECK_READ_ERRORS();
+
+  if(IsReplayingAndReading())
+  {
+    size_t totalMemSize = 0;
+    for(uint32_t i = 0; i < resourceCount; ++i)
+      if(memories[i] != ResourceId())
+        totalMemSize += ResourceDescriptorPatchSize(&pResources[i]);
+    if(totalMemSize == 0)
+      return true;
+
+    byte *tempMem = GetTempMemory(totalMemSize);
+    rdcarray<VkResourceDescriptorInfoEXT> unwrappedResources;
+    rdcarray<uint32_t> mappedIndices;
+    rdcarray<VkDeviceAddressRangeEXT> replayRanges;
+    rdcarray<VkTexelBufferDescriptorInfoEXT> replayTexelBuffers;
+    replayRanges.resize(resourceCount);
+    replayTexelBuffers.resize(resourceCount);
+    for(uint32_t i = 0; i < resourceCount; ++i)
+    {
+      if(memories[i] == ResourceId())
+        continue;
+      const VkResourceDescriptorInfoEXT &desc = pResources[i];
+      if((desc.type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || desc.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+          desc.type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT) && desc.data.pImage && desc.data.pImage->pView &&
+         desc.data.pImage->pView->image == VK_NULL_HANDLE)
+      {
+        SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                         "Descriptor heap image is unavailable during replay");
+        return false;
+      }
+      if(desc.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR && desc.data.pAddressRange &&
+         desc.data.pAddressRange->address != 0)
+      {
+        SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                         "Mapped acceleration structure descriptor heap slots are not supported during replay");
+        return false;
+      }
+      unwrappedResources.push_back(UnwrapResourceDescriptorInto(m_State, tempMem, &pResources[i]));
+      mappedIndices.push_back(i);
+      const VkDeviceAddressRangeEXT *capturedRange = DescriptorBufferAddressRange(desc);
+      if(capturedRange && capturedRange->address != 0)
+      {
+        if(buffers[i] == ResourceId() || !GetResourceManager()->HasResource(buffers[i]))
+        {
+          SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                           "Descriptor heap buffer %s (type %s) is unavailable or missing relocation metadata during replay",
+                           ToStr(buffers[i]).c_str(), ToStr(desc.type).c_str());
+          return false;
+        }
+        VkBuffer buffer = GetResourceManager()->GetHandle<VkBuffer>(buffers[i]);
+        if(buffer == VK_NULL_HANDLE)
+        {
+          SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                           "Descriptor heap buffer %s has null handle during replay",
+                           ToStr(buffers[i]).c_str());
+          return false;
+        }
+        VkBufferDeviceAddressInfo info = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, NULL, Unwrap(buffer)};
+        VkDeviceAddress baseAddress = ObjDisp(device)->GetBufferDeviceAddressKHR(Unwrap(device), &info);
+        if(baseAddress == 0)
+        {
+          SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                           "Descriptor heap buffer %s returned zero replay device address",
+                           ToStr(buffers[i]).c_str());
+          return false;
+        }
+        if(desc.type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER ||
+           desc.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER)
+        {
+          replayTexelBuffers[i] = *desc.data.pTexelBuffer;
+          replayTexelBuffers[i].addressRange.address = baseAddress + bufferOffsets[i];
+          unwrappedResources.back().data.pTexelBuffer = &replayTexelBuffers[i];
+        }
+        else
+        {
+          replayRanges[i] = *capturedRange;
+          replayRanges[i].address = baseAddress + bufferOffsets[i];
+          unwrappedResources.back().data.pAddressRange = &replayRanges[i];
+        }
+      }
+    }
+
+    rdcarray<bytebuf> outputData;
+    rdcarray<VkHostAddressRangeEXT> outputRanges;
+    outputData.resize(mappedIndices.size());
+    outputRanges.resize(mappedIndices.size());
+    for(size_t k = 0; k < mappedIndices.size(); ++k)
+    {
+      outputData[k].resize((size_t)descriptorSizes[mappedIndices[k]]);
+      outputRanges[k] = {outputData[k].data(), outputData[k].size()};
+    }
+    VkResult ret = ObjDisp(device)->WriteResourceDescriptorsEXT(
+        Unwrap(device), (uint32_t)unwrappedResources.size(), unwrappedResources.data(),
+        outputRanges.data());
+    for(size_t k = 0; k < mappedIndices.size(); ++k)
+    {
+      uint32_t i = mappedIndices[k];
+      if(ret != VK_SUCCESS || !ReplayHeapWrite(device, memories[i], offsets[i], outputData[k]))
+      {
+        SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed, "Failed to restore a descriptor heap slot");
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+VkResult WrappedVulkan::vkWriteResourceDescriptorsEXT(VkDevice device, uint32_t resourceCount,
+                                                      const VkResourceDescriptorInfoEXT *pResources,
+                                                      const VkHostAddressRangeEXT *pDescriptors)
+{
+  SCOPED_DBG_SINK();
+  size_t totalMemSize = 0;
+  for(uint32_t i = 0; i < resourceCount; ++i)
+    totalMemSize += ResourceDescriptorPatchSize(&pResources[i]);
+  byte *tempMem = totalMemSize ? GetTempMemory(totalMemSize) : NULL;
+  rdcarray<VkResourceDescriptorInfoEXT> unwrappedResources;
+  for(uint32_t i = 0; i < resourceCount; ++i)
+    unwrappedResources.push_back(UnwrapResourceDescriptorInto(m_State, tempMem, &pResources[i]));
+
+  VkResult ret;
+  SERIALISE_TIME_CALL(ret = ObjDisp(device)->WriteResourceDescriptorsEXT(
+                          Unwrap(device), resourceCount, unwrappedResources.data(), pDescriptors));
+
+  SCOPED_READLOCK(m_CapTransitionLock);
+  if(IsCaptureMode(m_State))
+  {
+    CACHE_THREAD_SERIALISER();
+    for(uint32_t i = 0; i < resourceCount; ++i)
+    {
+      ResourceId resource;
+      switch(pResources[i].type)
+      {
+        case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+        case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+        {
+          const VkDeviceAddressRangeEXT *range = DescriptorBufferAddressRange(pResources[i]);
+          if(range && range->address != 0)
+            resource = GetResIDFromAddr(range->address);
+          break;
+        }
+        case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+        {
+          if(pResources[i].data.pAddressRange && pResources[i].data.pAddressRange->address != 0)
+            resource = GetResIDFromAddr(pResources[i].data.pAddressRange->address);
+          break;
+        }
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+          if(pResources[i].data.pImage && pResources[i].data.pImage->pView)
+            resource = GetResID(pResources[i].data.pImage->pView->image);
+          break;
+        default: break;
+      }
+      SCOPED_SERIALISE_CHUNK(VulkanChunk::vkWriteResourceDescriptorsEXT);
+      Serialise_vkWriteResourceDescriptorsEXT(ser, device, 1, &pResources[i], &pDescriptors[i]);
+      RecordDescriptorHeapWrite(pDescriptors[i], resource, scope.Get());
+    }
+  }
+  return ret;
+}
+
+INSTANTIATE_FUNCTION_SERIALISED(VkResult, vkWriteSamplerDescriptorsEXT, VkDevice device,
+                                uint32_t samplerCount, const VkSamplerCreateInfo *pSamplers,
+                                const VkHostAddressRangeEXT *pDescriptors);
+INSTANTIATE_FUNCTION_SERIALISED(VkResult, vkWriteResourceDescriptorsEXT, VkDevice device,
+                                uint32_t resourceCount,
+                                const VkResourceDescriptorInfoEXT *pResources,
+                                const VkHostAddressRangeEXT *pDescriptors);
+
 INSTANTIATE_FUNCTION_SERIALISED(VkResult, vkCreateDescriptorSetLayout, VkDevice device,
                                 const VkDescriptorSetLayoutCreateInfo *pCreateInfo,
                                 const VkAllocationCallbacks *, VkDescriptorSetLayout *pSetLayout);

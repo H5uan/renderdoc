@@ -10609,3 +10609,241 @@ INSTANTIATE_FUNCTION_SERIALISED(void, vkCmdBindTransformFeedbackBuffers2EXT,
 INSTANTIATE_FUNCTION_SERIALISED(void, vkCmdEndTransformFeedback2EXT, VkCommandBuffer commandBuffer,
                                 uint32_t firstCounterRange, uint32_t counterRangeCount,
                                 const VkBindTransformFeedbackBuffer2InfoEXT *pCounterInfos);
+
+template <typename SerialiserType>
+bool WrappedVulkan::Serialise_vkCmdBindSamplerHeapEXT(SerialiserType &ser,
+                                                      VkCommandBuffer commandBuffer,
+                                                      const VkBindHeapInfoEXT *pBindInfo)
+{
+  SERIALISE_ELEMENT(commandBuffer);
+  SERIALISE_ELEMENT_OPT(pBindInfo).Named("BindInfo"_lit).Important();
+  ResourceId heap;
+  uint64_t heapOffset = 0;
+  if(!ser.IsReading() && pBindInfo)
+    GetResIDFromAddr(pBindInfo->heapRange.address, heap, heapOffset);
+  SERIALISE_ELEMENT_LOCAL(Heap, heap).TypedAs("VkBuffer"_lit);
+  SERIALISE_ELEMENT(heapOffset).OffsetOrSize();
+  Serialise_DebugMessages(ser);
+  SERIALISE_CHECK_READ_ERRORS();
+
+  if(IsReplayingAndReading())
+  {
+    m_LastCmdBufferID = GetResID(commandBuffer);
+    if(InRerecordRange(m_LastCmdBufferID))
+    {
+      if(!IsLoading(m_State))
+        commandBuffer = RerecordCmdBuf(m_LastCmdBufferID);
+      if(pBindInfo)
+      {
+        VkBindHeapInfoEXT patched = *pBindInfo;
+        if(patched.pNext)
+        {
+          byte *tempMem = GetTempMemory(GetNextPatchSize(patched.pNext));
+          UnwrapNextChain(m_State, "VkBindHeapInfoEXT", tempMem, (VkBaseInStructure *)&patched);
+        }
+        if(patched.heapRange.address != 0)
+        {
+          if(Heap == ResourceId() || !GetResourceManager()->HasResource(Heap))
+          {
+            SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                             "Sampler heap buffer %s is unavailable during replay",
+                             ToStr(Heap).c_str());
+            return false;
+          }
+          VkBuffer buffer = GetResourceManager()->GetHandle<VkBuffer>(Heap);
+          if(buffer == VK_NULL_HANDLE)
+          {
+            SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                             "Sampler heap buffer %s has null handle during replay",
+                             ToStr(Heap).c_str());
+            return false;
+          }
+          VkDevice device = m_Device;
+          VkBufferDeviceAddressInfo addressInfo = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, NULL,
+                                                   Unwrap(buffer)};
+          VkDeviceAddress address = ObjDisp(device)->GetBufferDeviceAddressKHR(Unwrap(device), &addressInfo);
+          if(address == 0)
+          {
+            SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                             "Sampler heap buffer %s returned zero replay device address",
+                             ToStr(Heap).c_str());
+            return false;
+          }
+          patched.heapRange.address = address + heapOffset;
+        }
+        ObjDisp(commandBuffer)->CmdBindSamplerHeapEXT(Unwrap(commandBuffer), &patched);
+      }
+      else
+      {
+        ObjDisp(commandBuffer)->CmdBindSamplerHeapEXT(Unwrap(commandBuffer), NULL);
+      }
+    }
+  }
+  return true;
+}
+
+void WrappedVulkan::vkCmdBindSamplerHeapEXT(VkCommandBuffer commandBuffer,
+                                            const VkBindHeapInfoEXT *pBindInfo)
+{
+  SCOPED_DBG_SINK();
+  SERIALISE_TIME_CALL(ObjDisp(commandBuffer)->CmdBindSamplerHeapEXT(Unwrap(commandBuffer), pBindInfo));
+  if(IsCaptureMode(m_State))
+  {
+    VkResourceRecord *record = GetRecord(commandBuffer);
+    CACHE_THREAD_SERIALISER();
+    SCOPED_SERIALISE_CHUNK(VulkanChunk::vkCmdBindSamplerHeapEXT);
+    Serialise_vkCmdBindSamplerHeapEXT(ser, commandBuffer, pBindInfo);
+    record->AddChunk(scope.Get(&record->cmdInfo->alloc));
+    if(pBindInfo)
+    {
+      ResourceId heap = GetResIDFromAddr(pBindInfo->heapRange.address);
+      record->MarkResourceFrameReferenced(heap, eFrameRef_Read);
+      if(IsActiveCapturing(m_State))
+        GetResourceManager()->MarkResourceFrameReferenced(heap, eFrameRef_Read);
+    }
+  }
+}
+
+template <typename SerialiserType>
+bool WrappedVulkan::Serialise_vkCmdBindResourceHeapEXT(SerialiserType &ser,
+                                                       VkCommandBuffer commandBuffer,
+                                                       const VkBindHeapInfoEXT *pBindInfo)
+{
+  SERIALISE_ELEMENT(commandBuffer);
+  SERIALISE_ELEMENT_OPT(pBindInfo).Named("BindInfo"_lit).Important();
+  ResourceId heap;
+  uint64_t heapOffset = 0;
+  if(!ser.IsReading() && pBindInfo)
+    GetResIDFromAddr(pBindInfo->heapRange.address, heap, heapOffset);
+  SERIALISE_ELEMENT_LOCAL(Heap, heap).TypedAs("VkBuffer"_lit);
+  SERIALISE_ELEMENT(heapOffset).OffsetOrSize();
+  Serialise_DebugMessages(ser);
+  SERIALISE_CHECK_READ_ERRORS();
+
+  if(IsReplayingAndReading())
+  {
+    m_LastCmdBufferID = GetResID(commandBuffer);
+    if(InRerecordRange(m_LastCmdBufferID))
+    {
+      if(!IsLoading(m_State))
+        commandBuffer = RerecordCmdBuf(m_LastCmdBufferID);
+      if(pBindInfo)
+      {
+        VkBindHeapInfoEXT patched = *pBindInfo;
+        if(patched.pNext)
+        {
+          byte *tempMem = GetTempMemory(GetNextPatchSize(patched.pNext));
+          UnwrapNextChain(m_State, "VkBindHeapInfoEXT", tempMem, (VkBaseInStructure *)&patched);
+        }
+        if(patched.heapRange.address != 0)
+        {
+          if(Heap == ResourceId() || !GetResourceManager()->HasResource(Heap))
+          {
+            SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                             "Resource heap buffer %s is unavailable during replay",
+                             ToStr(Heap).c_str());
+            return false;
+          }
+          VkBuffer buffer = GetResourceManager()->GetHandle<VkBuffer>(Heap);
+          if(buffer == VK_NULL_HANDLE)
+          {
+            SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                             "Resource heap buffer %s has null handle during replay",
+                             ToStr(Heap).c_str());
+            return false;
+          }
+          VkDevice device = m_Device;
+          VkBufferDeviceAddressInfo addressInfo = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, NULL,
+                                                   Unwrap(buffer)};
+          VkDeviceAddress address = ObjDisp(device)->GetBufferDeviceAddressKHR(Unwrap(device), &addressInfo);
+          if(address == 0)
+          {
+            SET_ERROR_RESULT(m_FailedReplayResult, ResultCode::APIReplayFailed,
+                             "Resource heap buffer %s returned zero replay device address",
+                             ToStr(Heap).c_str());
+            return false;
+          }
+          patched.heapRange.address = address + heapOffset;
+        }
+        ObjDisp(commandBuffer)->CmdBindResourceHeapEXT(Unwrap(commandBuffer), &patched);
+      }
+      else
+      {
+        ObjDisp(commandBuffer)->CmdBindResourceHeapEXT(Unwrap(commandBuffer), NULL);
+      }
+    }
+  }
+  return true;
+}
+
+void WrappedVulkan::vkCmdBindResourceHeapEXT(VkCommandBuffer commandBuffer,
+                                             const VkBindHeapInfoEXT *pBindInfo)
+{
+  SCOPED_DBG_SINK();
+  SERIALISE_TIME_CALL(ObjDisp(commandBuffer)->CmdBindResourceHeapEXT(Unwrap(commandBuffer), pBindInfo));
+  if(IsCaptureMode(m_State))
+  {
+    VkResourceRecord *record = GetRecord(commandBuffer);
+    CACHE_THREAD_SERIALISER();
+    SCOPED_SERIALISE_CHUNK(VulkanChunk::vkCmdBindResourceHeapEXT);
+    Serialise_vkCmdBindResourceHeapEXT(ser, commandBuffer, pBindInfo);
+    record->AddChunk(scope.Get(&record->cmdInfo->alloc));
+    if(pBindInfo)
+    {
+      ResourceId heap = GetResIDFromAddr(pBindInfo->heapRange.address);
+      record->MarkResourceFrameReferenced(heap, eFrameRef_Read);
+      if(IsActiveCapturing(m_State))
+        GetResourceManager()->MarkResourceFrameReferenced(heap, eFrameRef_Read);
+    }
+  }
+}
+
+template <typename SerialiserType>
+bool WrappedVulkan::Serialise_vkCmdPushDataEXT(SerialiserType &ser, VkCommandBuffer commandBuffer,
+                                               const VkPushDataInfoEXT *pPushDataInfo)
+{
+  SERIALISE_ELEMENT(commandBuffer);
+  SERIALISE_ELEMENT_LOCAL(PushDataInfo, *pPushDataInfo).Important();
+  Serialise_DebugMessages(ser);
+  SERIALISE_CHECK_READ_ERRORS();
+
+  if(IsReplayingAndReading())
+  {
+    m_LastCmdBufferID = GetResID(commandBuffer);
+    if(InRerecordRange(m_LastCmdBufferID))
+    {
+      if(!IsLoading(m_State))
+        commandBuffer = RerecordCmdBuf(m_LastCmdBufferID);
+      VkPushDataInfoEXT pushData = PushDataInfo;
+      if(pushData.pNext)
+      {
+        byte *tempMem = GetTempMemory(GetNextPatchSize(pushData.pNext));
+        UnwrapNextChain(m_State, "VkPushDataInfoEXT", tempMem, (VkBaseInStructure *)&pushData);
+      }
+      ObjDisp(commandBuffer)->CmdPushDataEXT(Unwrap(commandBuffer), &pushData);
+    }
+  }
+  return true;
+}
+
+void WrappedVulkan::vkCmdPushDataEXT(VkCommandBuffer commandBuffer,
+                                     const VkPushDataInfoEXT *pPushDataInfo)
+{
+  SCOPED_DBG_SINK();
+  SERIALISE_TIME_CALL(ObjDisp(commandBuffer)->CmdPushDataEXT(Unwrap(commandBuffer), pPushDataInfo));
+  if(IsCaptureMode(m_State))
+  {
+    VkResourceRecord *record = GetRecord(commandBuffer);
+    CACHE_THREAD_SERIALISER();
+    SCOPED_SERIALISE_CHUNK(VulkanChunk::vkCmdPushDataEXT);
+    Serialise_vkCmdPushDataEXT(ser, commandBuffer, pPushDataInfo);
+    record->AddChunk(scope.Get(&record->cmdInfo->alloc));
+  }
+}
+
+INSTANTIATE_FUNCTION_SERIALISED(void, vkCmdBindSamplerHeapEXT, VkCommandBuffer commandBuffer,
+                                const VkBindHeapInfoEXT *pBindInfo);
+INSTANTIATE_FUNCTION_SERIALISED(void, vkCmdBindResourceHeapEXT, VkCommandBuffer commandBuffer,
+                                const VkBindHeapInfoEXT *pBindInfo);
+INSTANTIATE_FUNCTION_SERIALISED(void, vkCmdPushDataEXT, VkCommandBuffer commandBuffer,
+                                const VkPushDataInfoEXT *pPushDataInfo);

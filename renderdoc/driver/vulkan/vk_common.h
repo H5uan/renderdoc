@@ -1517,6 +1517,11 @@ enum class VulkanChunk : uint32_t
   vkCreateAccelerationStructure2KHR,
   vkCmdDrawIndexedIndirectCount2KHR,
   vkCmdDrawIndirectCount2KHR,
+  vkWriteSamplerDescriptorsEXT,
+  vkWriteResourceDescriptorsEXT,
+  vkCmdBindSamplerHeapEXT,
+  vkCmdBindResourceHeapEXT,
+  vkCmdPushDataEXT,
   Max,
 };
 
@@ -1656,6 +1661,13 @@ DECLARE_REFLECTION_STRUCT(VkDependencyInfo);
 DECLARE_REFLECTION_STRUCT(VkDepthBiasInfoEXT);
 DECLARE_REFLECTION_STRUCT(VkDepthBiasRepresentationInfoEXT);
 DECLARE_REFLECTION_STRUCT(VkDescriptorAddressInfoEXT);
+DECLARE_REFLECTION_STRUCT(VkDescriptorSetAndBindingMappingEXT);
+DECLARE_REFLECTION_STRUCT(VkShaderDescriptorSetAndBindingMappingInfoEXT);
+DECLARE_REFLECTION_STRUCT(VkImageDescriptorInfoEXT);
+DECLARE_REFLECTION_STRUCT(VkTexelBufferDescriptorInfoEXT);
+DECLARE_REFLECTION_STRUCT(VkResourceDescriptorInfoEXT);
+DECLARE_REFLECTION_STRUCT(VkBindHeapInfoEXT);
+DECLARE_REFLECTION_STRUCT(VkPushDataInfoEXT);
 DECLARE_REFLECTION_STRUCT(VkDescriptorBufferBindingInfoEXT);
 DECLARE_REFLECTION_STRUCT(VkDescriptorBufferBindingPushDescriptorBufferHandleEXT);
 DECLARE_REFLECTION_STRUCT(VkDescriptorGetInfoEXT);
@@ -1827,6 +1839,8 @@ DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDepthStencilResolveProperties);
 DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorBufferDensityMapPropertiesEXT);
 DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorBufferFeaturesEXT);
 DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorBufferPropertiesEXT);
+DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorHeapFeaturesEXT);
+DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorHeapPropertiesEXT);
 DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorIndexingFeatures)
 DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDescriptorIndexingProperties)
 DECLARE_REFLECTION_STRUCT(VkPhysicalDeviceDeviceAddressCommandsFeaturesKHR);
@@ -2261,6 +2275,13 @@ DECLARE_DESERIALISE_TYPE(VkDependencyInfo);
 DECLARE_DESERIALISE_TYPE(VkDepthBiasInfoEXT);
 DECLARE_DESERIALISE_TYPE(VkDepthBiasRepresentationInfoEXT);
 DECLARE_DESERIALISE_TYPE(VkDescriptorAddressInfoEXT);
+DECLARE_DESERIALISE_TYPE(VkDescriptorSetAndBindingMappingEXT);
+DECLARE_DESERIALISE_TYPE(VkShaderDescriptorSetAndBindingMappingInfoEXT);
+DECLARE_DESERIALISE_TYPE(VkImageDescriptorInfoEXT);
+DECLARE_DESERIALISE_TYPE(VkTexelBufferDescriptorInfoEXT);
+DECLARE_DESERIALISE_TYPE(VkResourceDescriptorInfoEXT);
+DECLARE_DESERIALISE_TYPE(VkBindHeapInfoEXT);
+DECLARE_DESERIALISE_TYPE(VkPushDataInfoEXT);
 DECLARE_DESERIALISE_TYPE(VkDescriptorBufferBindingInfoEXT);
 DECLARE_DESERIALISE_TYPE(VkDescriptorBufferBindingPushDescriptorBufferHandleEXT);
 DECLARE_DESERIALISE_TYPE(VkDescriptorGetInfoEXT);
@@ -2428,6 +2449,8 @@ DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDepthStencilResolveProperties);
 DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorBufferDensityMapPropertiesEXT);
 DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorBufferFeaturesEXT);
 DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorBufferPropertiesEXT);
+DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorHeapFeaturesEXT);
+DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorHeapPropertiesEXT);
 DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorIndexingFeatures)
 DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDescriptorIndexingProperties)
 DECLARE_DESERIALISE_TYPE(VkPhysicalDeviceDeviceAddressCommandsFeaturesKHR);
@@ -3026,6 +3049,7 @@ DECLARE_REFLECTION_ENUM(VkDepthBiasRepresentationEXT);
 DECLARE_REFLECTION_ENUM(VkDescriptorBindingFlagBits);
 DECLARE_REFLECTION_ENUM(VkDescriptorPoolCreateFlagBits);
 DECLARE_REFLECTION_ENUM(VkDescriptorSetLayoutCreateFlagBits);
+DECLARE_REFLECTION_ENUM(VkDescriptorMappingSourceEXT);
 DECLARE_REFLECTION_ENUM(VkDescriptorType);
 DECLARE_REFLECTION_ENUM(VkDescriptorUpdateTemplateType);
 DECLARE_REFLECTION_ENUM(VkDeviceDiagnosticsConfigFlagBitsNV);

@@ -61,7 +61,7 @@ struct VkInitParams
   uint64_t GetSerialiseSize();
 
   // check if a frame capture section version is supported
-  static const uint64_t CurrentVersion = 0x20;
+  static const uint64_t CurrentVersion = 0x21;
   static bool IsSupportedVersion(uint64_t ver);
 };
 
@@ -506,6 +506,29 @@ private:
   uint32_t m_ResourceDescriptorBufferReserveSize = 0;
   rdcarray<ResourceId> m_ResourceDescBuffers;
   std::unordered_map<ResourceId, ResourceId> m_InlineBuffers;
+  // Map capture-process addresses only while the application mapping exists.
+  struct HeapMapping
+  {
+    uintptr_t begin;
+    uint64_t size, offset;
+    ResourceId memory;
+  };
+  rdcarray<HeapMapping> m_HeapMappings;
+  void ForgetHeapMapping(ResourceId memory);
+  void LocateHeapWrite(const VkHostAddressRangeEXT &dst, ResourceId &memory, uint64_t &offset);
+  std::map<ResourceId, std::map<uint64_t, bytebuf>> m_ReplayHeapBytes;
+  bool ReplayHeapWrite(VkDevice device, ResourceId memory, uint64_t offset, const bytebuf &data);
+  void OverlayHeapBytes(ResourceId memory, uint64_t offset, uint64_t size, byte *destination);
+  Threading::CriticalSection m_DescriptorHeapLock;
+  struct DescriptorHeapWrite
+  {
+    Chunk *chunk = NULL;
+    uint64_t size = 0;
+    ResourceId resource;
+  };
+  std::map<rdcpair<ResourceId, uint64_t>, DescriptorHeapWrite> m_DescriptorHeapWrites;
+  void RecordDescriptorHeapWrite(const VkHostAddressRangeEXT &destination, ResourceId resource, Chunk *chunk);
+  void RetireDescriptorHeapMemory(ResourceId memory);
 
   bool m_SeparateDepthStencil = false;
   bool m_NULLDescriptorsAllowed = false;
@@ -2710,6 +2733,8 @@ public:
   void vkGetPhysicalDeviceMultisamplePropertiesEXT(VkPhysicalDevice physicalDevice,
                                                    VkSampleCountFlagBits samples,
                                                    VkMultisamplePropertiesEXT *pMultisampleProperties);
+  VkDeviceSize vkGetPhysicalDeviceDescriptorSizeEXT(VkPhysicalDevice physicalDevice,
+                                                    VkDescriptorType descriptorType);
 
   // VK_EXT_discard_rectangles
 
@@ -3428,6 +3453,18 @@ public:
                                 const VkDrawIndirectCount2InfoKHR *pInfo);
   IMPLEMENT_FUNCTION_SERIALISED(void, vkCmdDrawIndirectCount2KHR, VkCommandBuffer commandBuffer,
                                 const VkDrawIndirectCount2InfoKHR *pInfo);
+  IMPLEMENT_FUNCTION_SERIALISED(VkResult, vkWriteSamplerDescriptorsEXT, VkDevice device,
+                                uint32_t samplerCount, const VkSamplerCreateInfo *pSamplers,
+                                const VkHostAddressRangeEXT *pDescriptors);
+  IMPLEMENT_FUNCTION_SERIALISED(VkResult, vkWriteResourceDescriptorsEXT, VkDevice device,
+                                uint32_t resourceCount, const VkResourceDescriptorInfoEXT *pResources,
+                                const VkHostAddressRangeEXT *pDescriptors);
+  IMPLEMENT_FUNCTION_SERIALISED(void, vkCmdBindSamplerHeapEXT, VkCommandBuffer commandBuffer,
+                                const VkBindHeapInfoEXT *pBindInfo);
+  IMPLEMENT_FUNCTION_SERIALISED(void, vkCmdBindResourceHeapEXT, VkCommandBuffer commandBuffer,
+                                const VkBindHeapInfoEXT *pBindInfo);
+  IMPLEMENT_FUNCTION_SERIALISED(void, vkCmdPushDataEXT, VkCommandBuffer commandBuffer,
+                                const VkPushDataInfoEXT *pPushDataInfo);
   IMPLEMENT_FUNCTION_SERIALISED(VkResult, vkCreateAccelerationStructure2KHR, VkDevice device,
                                 const VkAccelerationStructureCreateInfo2KHR *pCreateInfo,
                                 const VkAllocationCallbacks *pAllocator,

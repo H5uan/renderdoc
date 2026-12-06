@@ -31,6 +31,15 @@ static void UnwrapInPlace(VkStruct &s)
   s = Unwrap(s);
 }
 
+static const VkSamplerCreateInfo *EmbeddedSampler(const VkDescriptorSetAndBindingMappingEXT &mapping)
+{
+  if(mapping.source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT)
+    return mapping.sourceData.constantOffset.pEmbeddedSampler;
+  if(mapping.source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT)
+    return mapping.sourceData.pushIndex.pEmbeddedSampler;
+  return NULL;
+}
+
 // utility function for when we're modifying one struct in a pNext chain, this
 // lets us just copy across a struct unmodified into some temporary memory and
 // append it onto a pNext chain we're building
@@ -146,6 +155,13 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   COPY_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT,                                   \
               VkDescriptorBufferBindingInfoEXT);                                                      \
   COPY_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT, VkDescriptorAddressInfoEXT);             \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT, VkImageDescriptorInfoEXT);                 \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT, VkTexelBufferDescriptorInfoEXT);     \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT, VkResourceDescriptorInfoEXT);            \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT, VkBindHeapInfoEXT);                                \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT, VkPushDataInfoEXT);                                \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT,                               \
+              VkDescriptorSetAndBindingMappingEXT);                                                   \
   COPY_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, VkDescriptorPoolCreateInfo);             \
   COPY_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_INLINE_UNIFORM_BLOCK_CREATE_INFO,                     \
               VkDescriptorPoolInlineUniformBlockCreateInfo);                                          \
@@ -311,6 +327,10 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
               VkPhysicalDeviceDescriptorBufferFeaturesEXT);                                           \
   COPY_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT,                     \
               VkPhysicalDeviceDescriptorBufferPropertiesEXT);                                         \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT,                         \
+              VkPhysicalDeviceDescriptorHeapFeaturesEXT);                                             \
+  COPY_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT,                       \
+              VkPhysicalDeviceDescriptorHeapPropertiesEXT);                                           \
   COPY_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES,                         \
               VkPhysicalDeviceDescriptorIndexingFeatures);                                            \
   COPY_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES,                       \
@@ -1111,7 +1131,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_ATTACHMENT_SAMPLE_COUNT_INFO_AMD:                                       \
   case VK_STRUCTURE_TYPE_BIND_ACCELERATION_STRUCTURE_MEMORY_INFO_NV:                             \
   case VK_STRUCTURE_TYPE_BIND_DATA_GRAPH_PIPELINE_SESSION_MEMORY_INFO_ARM:                       \
-  case VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT:                                                     \
   case VK_STRUCTURE_TYPE_BIND_TENSOR_MEMORY_INFO_ARM:                                            \
   case VK_STRUCTURE_TYPE_BIND_VIDEO_SESSION_MEMORY_INFO_KHR:                                     \
   case VK_STRUCTURE_TYPE_BLIT_IMAGE_CUBIC_WEIGHTS_INFO_QCOM:                                     \
@@ -1175,7 +1194,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_DATA_GRAPH_PROCESSING_ENGINE_CREATE_INFO_ARM:                           \
   case VK_STRUCTURE_TYPE_DECOMPRESS_MEMORY_INFO_EXT:                                             \
   case VK_STRUCTURE_TYPE_DESCRIPTOR_GET_TENSOR_INFO_ARM:                                         \
-  case VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT:                                 \
   case VK_STRUCTURE_TYPE_DESCRIPTOR_SET_BINDING_REFERENCE_VALVE:                                 \
   case VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_HOST_MAPPING_INFO_VALVE:                          \
   case VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT:                               \
@@ -1234,7 +1252,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT:                                       \
   case VK_STRUCTURE_TYPE_IMAGE_ALIGNMENT_CONTROL_CREATE_INFO_MESA:                               \
   case VK_STRUCTURE_TYPE_IMAGE_CONSTRAINTS_INFO_FUCHSIA:                                         \
-  case VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT:                                              \
   case VK_STRUCTURE_TYPE_IMAGE_FORMAT_CONSTRAINTS_INFO_FUCHSIA:                                  \
   case VK_STRUCTURE_TYPE_IMAGE_VIEW_ADDRESS_PROPERTIES_NVX:                                      \
   case VK_STRUCTURE_TYPE_IMAGE_VIEW_HANDLE_INFO_NVX:                                             \
@@ -1337,8 +1354,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLAMP_CONTROL_FEATURES_EXT:                       \
   case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_TENSOR_FEATURES_ARM:                  \
   case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_TENSOR_PROPERTIES_ARM:                \
-  case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT:                           \
-  case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT:                         \
   case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_TENSOR_PROPERTIES_ARM:                  \
   case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_POOL_OVERALLOCATION_FEATURES_NV:             \
   case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_SET_HOST_MAPPING_FEATURES_VALVE:             \
@@ -1510,7 +1525,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_PRESENT_FRAME_TOKEN_GGP:                                                \
   case VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR:                                                \
   case VK_STRUCTURE_TYPE_PUSH_CONSTANT_BANK_INFO_NV:                                             \
-  case VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT:                                                     \
   case VK_STRUCTURE_TYPE_QUERY_LOW_LATENCY_SUPPORT_NV:                                           \
   case VK_STRUCTURE_TYPE_QUERY_POOL_PERFORMANCE_QUERY_CREATE_INFO_INTEL:                         \
   case VK_STRUCTURE_TYPE_QUERY_POOL_VIDEO_ENCODE_FEEDBACK_CREATE_INFO_KHR:                       \
@@ -1537,7 +1551,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_RENDER_PASS_TRANSFORM_BEGIN_INFO_QCOM:                                  \
   case VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_FLAGS_INFO_KHR:                                    \
   case VK_STRUCTURE_TYPE_RESOLVE_IMAGE_MODE_INFO_KHR:                                            \
-  case VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT:                                           \
   case VK_STRUCTURE_TYPE_SAMPLER_BLOCK_MATCH_WINDOW_CREATE_INFO_QCOM:                            \
   case VK_STRUCTURE_TYPE_SAMPLER_CUBIC_WEIGHTS_CREATE_INFO_QCOM:                                 \
   case VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_INDEX_CREATE_INFO_EXT:                      \
@@ -1548,7 +1561,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_SEMAPHORE_GET_ZIRCON_HANDLE_INFO_FUCHSIA:                               \
   case VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV:                                             \
   case VK_STRUCTURE_TYPE_SET_PRESENT_CONFIG_NV:                                                  \
-  case VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT:                     \
   case VK_STRUCTURE_TYPE_SHADER_INSTRUMENTATION_CREATE_INFO_ARM:                                 \
   case VK_STRUCTURE_TYPE_SHADER_INSTRUMENTATION_METRIC_DESCRIPTION_ARM:                          \
   case VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT:                                           \
@@ -1572,7 +1584,6 @@ static void AppendModifiedChainedStruct(byte *&tempMem, VkStruct *outputStruct,
   case VK_STRUCTURE_TYPE_TENSOR_ROLLING_BACKING_CREATE_INFO_ARM:                                 \
   case VK_STRUCTURE_TYPE_TENSOR_VIEW_CAPTURE_DESCRIPTOR_DATA_INFO_ARM:                           \
   case VK_STRUCTURE_TYPE_TENSOR_VIEW_CREATE_INFO_ARM:                                            \
-  case VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT:                                       \
   case VK_STRUCTURE_TYPE_THROTTLE_HINT_SUBMIT_INFO_SEC:                                          \
   case VK_STRUCTURE_TYPE_TILE_MEMORY_BIND_INFO_QCOM:                                             \
   case VK_STRUCTURE_TYPE_TILE_MEMORY_REQUIREMENTS_QCOM:                                          \
@@ -2112,6 +2123,21 @@ size_t GetNextPatchSize(const void *pNext)
 
         VkSemaphoreWaitInfo *info = (VkSemaphoreWaitInfo *)next;
         memSize += info->semaphoreCount * sizeof(VkSemaphore);
+        break;
+      }
+      case VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT:
+      {
+        memSize += sizeof(VkShaderDescriptorSetAndBindingMappingInfoEXT);
+        VkShaderDescriptorSetAndBindingMappingInfoEXT *info =
+            (VkShaderDescriptorSetAndBindingMappingInfoEXT *)next;
+        memSize += info->mappingCount * sizeof(VkDescriptorSetAndBindingMappingEXT);
+        for(uint32_t i = 0; i < info->mappingCount; ++i)
+        {
+          memSize += GetNextPatchSize(info->pMappings[i].pNext);
+          const VkSamplerCreateInfo *embedded = EmbeddedSampler(info->pMappings[i]);
+          if(embedded)
+            memSize += sizeof(VkSamplerCreateInfo) + GetNextPatchSize(embedded->pNext);
+        }
         break;
       }
       case VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT:
@@ -3408,6 +3434,36 @@ void UnwrapNextChain(CaptureState state, const char *structName, byte *&tempMem,
 
         break;
       }
+      case VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT:
+      {
+        const VkShaderDescriptorSetAndBindingMappingInfoEXT *in =
+            (const VkShaderDescriptorSetAndBindingMappingInfoEXT *)nextInput;
+        VkShaderDescriptorSetAndBindingMappingInfoEXT *out =
+            (VkShaderDescriptorSetAndBindingMappingInfoEXT *)tempMem;
+        AppendModifiedChainedStruct(tempMem, out, nextChainTail);
+        VkDescriptorSetAndBindingMappingEXT *outMappings =
+            (VkDescriptorSetAndBindingMappingEXT *)tempMem;
+        tempMem += sizeof(VkDescriptorSetAndBindingMappingEXT) * in->mappingCount;
+        *out = *in;
+        out->pMappings = outMappings;
+        for(uint32_t i = 0; i < in->mappingCount; ++i)
+        {
+          outMappings[i] = in->pMappings[i];
+          UnwrapNextChain(state, "VkDescriptorSetAndBindingMappingEXT", tempMem,
+                          (VkBaseInStructure *)&outMappings[i]);
+          const VkSamplerCreateInfo *embedded = EmbeddedSampler(in->pMappings[i]);
+          if(embedded)
+          {
+            VkSamplerCreateInfo *outEmbedded = AllocStructCopy(tempMem, embedded);
+            UnwrapNextChain(state, "VkSamplerCreateInfo", tempMem, (VkBaseInStructure *)outEmbedded);
+            if(in->pMappings[i].source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT)
+              outMappings[i].sourceData.constantOffset.pEmbeddedSampler = outEmbedded;
+            else if(in->pMappings[i].source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT)
+              outMappings[i].sourceData.pushIndex.pEmbeddedSampler = outEmbedded;
+          }
+        }
+        break;
+      }
       case VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT:
       {
         const VkShaderCreateInfoEXT *in = (const VkShaderCreateInfoEXT *)nextInput;
@@ -3936,6 +3992,39 @@ void CopyNextChainForPatching(const char *structName, byte *&tempMem, VkBaseInSt
       case VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO:
         CopyNextChainedStruct(sizeof(VkSemaphoreWaitInfo), tempMem, nextInput, nextChainTail);
         break;
+      case VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT:
+      {
+        const VkShaderDescriptorSetAndBindingMappingInfoEXT *in =
+            (const VkShaderDescriptorSetAndBindingMappingInfoEXT *)nextInput;
+        VkShaderDescriptorSetAndBindingMappingInfoEXT *out =
+            (VkShaderDescriptorSetAndBindingMappingInfoEXT *)tempMem;
+        CopyNextChainedStruct(sizeof(VkShaderDescriptorSetAndBindingMappingInfoEXT), tempMem,
+                              nextInput, nextChainTail);
+        VkDescriptorSetAndBindingMappingEXT *outMappings =
+            (VkDescriptorSetAndBindingMappingEXT *)tempMem;
+        tempMem += sizeof(VkDescriptorSetAndBindingMappingEXT) * in->mappingCount;
+        out->pMappings = outMappings;
+        for(uint32_t i = 0; i < in->mappingCount; ++i)
+        {
+          outMappings[i] = in->pMappings[i];
+          if(in->pMappings[i].pNext)
+            CopyNextChainForPatching("VkDescriptorSetAndBindingMappingEXT", tempMem,
+                                     (VkBaseInStructure *)&outMappings[i]);
+          const VkSamplerCreateInfo *embedded = EmbeddedSampler(in->pMappings[i]);
+          if(embedded)
+          {
+            VkSamplerCreateInfo *outEmbedded = AllocStructCopy(tempMem, embedded);
+            if(embedded->pNext)
+              CopyNextChainForPatching("VkSamplerCreateInfo", tempMem,
+                                       (VkBaseInStructure *)outEmbedded);
+            if(in->pMappings[i].source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT)
+              outMappings[i].sourceData.constantOffset.pEmbeddedSampler = outEmbedded;
+            else if(in->pMappings[i].source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT)
+              outMappings[i].sourceData.pushIndex.pEmbeddedSampler = outEmbedded;
+          }
+        }
+        break;
+      }
       case VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT:
         CopyNextChainedStruct(sizeof(VkShaderCreateInfoEXT), tempMem, nextInput, nextChainTail);
         break;

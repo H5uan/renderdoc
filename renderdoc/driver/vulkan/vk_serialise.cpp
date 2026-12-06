@@ -670,6 +670,20 @@ SERIALISE_VK_HANDLES();
                VkPhysicalDeviceDescriptorBufferFeaturesEXT)                                            \
   PNEXT_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT, VkDescriptorAddressInfoEXT)              \
   PNEXT_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT, VkDescriptorGetInfoEXT)                      \
+  /* VK_EXT_descriptor_heap */                                                                         \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT,                               \
+               VkDescriptorSetAndBindingMappingEXT)                                                    \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT,                   \
+               VkShaderDescriptorSetAndBindingMappingInfoEXT)                                          \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT, VkImageDescriptorInfoEXT)                  \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT, VkTexelBufferDescriptorInfoEXT)     \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT, VkResourceDescriptorInfoEXT)            \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT, VkBindHeapInfoEXT)                                \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT, VkPushDataInfoEXT)                                \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT,                         \
+               VkPhysicalDeviceDescriptorHeapFeaturesEXT)                                              \
+  PNEXT_STRUCT(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT,                       \
+               VkPhysicalDeviceDescriptorHeapPropertiesEXT)                                            \
   PNEXT_STRUCT(VK_STRUCTURE_TYPE_BUFFER_CAPTURE_DESCRIPTOR_DATA_INFO_EXT,                              \
                VkBufferCaptureDescriptorDataInfoEXT)                                                   \
   PNEXT_STRUCT(VK_STRUCTURE_TYPE_IMAGE_CAPTURE_DESCRIPTOR_DATA_INFO_EXT,                               \
@@ -2015,17 +2029,8 @@ SERIALISE_VK_HANDLES();
                                                                                                        \
   /* VK_EXT_descriptor_heap */                                                                         \
   PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_DESCRIPTOR_HEAP_INFO_EXT)             \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT)                          \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT)                                       \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT)                    \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT)                  \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT)                                    \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT)              \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT)                                \
   PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_INDEX_CREATE_INFO_EXT)               \
   PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_SUBSAMPLED_IMAGE_FORMAT_PROPERTIES_EXT)                          \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT)                                              \
-  PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT)                                              \
   PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_OPAQUE_CAPTURE_DATA_CREATE_INFO_EXT)                             \
   /* interactions with VK_NV_device_generated_commands */                                              \
   PNEXT_UNSUPPORTED(VK_STRUCTURE_TYPE_INDIRECT_COMMANDS_LAYOUT_PUSH_DATA_TOKEN_NV)                     \
@@ -10964,6 +10969,262 @@ void Deserialise(const VkDescriptorAddressInfoEXT &el)
 }
 
 template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkImageDescriptorInfoEXT &el)
+{
+  RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER_OPT(pView);
+  SERIALISE_MEMBER(layout);
+}
+
+template <>
+void Deserialise(const VkImageDescriptorInfoEXT &el)
+{
+  DeserialiseNext(el.pNext);
+  if(el.pView)
+  {
+    Deserialise(*el.pView);
+    delete el.pView;
+  }
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkTexelBufferDescriptorInfoEXT &el)
+{
+  RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_TEXEL_BUFFER_DESCRIPTOR_INFO_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(format);
+  SERIALISE_MEMBER(addressRange);
+}
+
+template <>
+void Deserialise(const VkTexelBufferDescriptorInfoEXT &el)
+{
+  DeserialiseNext(el.pNext);
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkResourceDescriptorInfoEXT &el)
+{
+  RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(type);
+  switch(el.type)
+  {
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+      SERIALISE_MEMBER_OPT(data.pAddressRange).Named("pAddressRange");
+      break;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      SERIALISE_MEMBER_OPT(data.pTexelBuffer).Named("pTexelBuffer");
+      break;
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      SERIALISE_MEMBER_OPT(data.pImage).Named("pImage");
+      break;
+    default: RDCERR("Unsupported descriptor heap resource type: %s", ToStr(el.type).c_str()); break;
+  }
+}
+
+template <>
+void Deserialise(const VkResourceDescriptorInfoEXT &el)
+{
+  DeserialiseNext(el.pNext);
+  switch(el.type)
+  {
+    case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+    case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+      delete el.data.pAddressRange;
+      break;
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+      if(el.data.pTexelBuffer)
+      {
+        Deserialise(*el.data.pTexelBuffer);
+        delete el.data.pTexelBuffer;
+      }
+      break;
+    case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+    case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+      if(el.data.pImage)
+      {
+        Deserialise(*el.data.pImage);
+        delete el.data.pImage;
+      }
+      break;
+    default: break;
+  }
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkBindHeapInfoEXT &el)
+{
+  RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(heapRange).Important();
+  SERIALISE_MEMBER(reservedRangeOffset);
+  SERIALISE_MEMBER(reservedRangeSize);
+}
+
+template <>
+void Deserialise(const VkBindHeapInfoEXT &el)
+{
+  DeserialiseNext(el.pNext);
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkPushDataInfoEXT &el)
+{
+  RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(offset);
+  uint64_t size = el.data.size;
+  ser.Serialise("dataSize"_lit, size);
+  if(ser.IsReading())
+    el.data.size = (size_t)size;
+  const void *data = el.data.address;
+  ser.Serialise("data"_lit, data, el.data.size, SerialiserFlags::AllocateMemory);
+  if(ser.IsReading())
+    el.data.address = data;
+}
+
+template <>
+void Deserialise(const VkPushDataInfoEXT &el)
+{
+  DeserialiseNext(el.pNext);
+  FreeAlignedBuffer((byte *)el.data.address);
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkDescriptorSetAndBindingMappingEXT &el)
+{
+  RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(descriptorSet);
+  SERIALISE_MEMBER(firstBinding);
+  SERIALISE_MEMBER(bindingCount);
+  SERIALISE_MEMBER(resourceMask);
+  SERIALISE_MEMBER(source);
+  switch(el.source)
+  {
+    case VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT:
+      SERIALISE_MEMBER(sourceData.constantOffset.heapOffset);
+      SERIALISE_MEMBER(sourceData.constantOffset.heapArrayStride);
+      SERIALISE_MEMBER_OPT(sourceData.constantOffset.pEmbeddedSampler);
+      SERIALISE_MEMBER(sourceData.constantOffset.samplerHeapOffset);
+      SERIALISE_MEMBER(sourceData.constantOffset.samplerHeapArrayStride);
+      break;
+    case VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT:
+      SERIALISE_MEMBER(sourceData.pushIndex.heapOffset);
+      SERIALISE_MEMBER(sourceData.pushIndex.pushOffset);
+      SERIALISE_MEMBER(sourceData.pushIndex.heapIndexStride);
+      SERIALISE_MEMBER(sourceData.pushIndex.heapArrayStride);
+      SERIALISE_MEMBER_OPT(sourceData.pushIndex.pEmbeddedSampler);
+      SERIALISE_MEMBER(sourceData.pushIndex.useCombinedImageSamplerIndex);
+      SERIALISE_MEMBER(sourceData.pushIndex.samplerHeapOffset);
+      SERIALISE_MEMBER(sourceData.pushIndex.samplerPushOffset);
+      SERIALISE_MEMBER(sourceData.pushIndex.samplerHeapIndexStride);
+      SERIALISE_MEMBER(sourceData.pushIndex.samplerHeapArrayStride);
+      break;
+    default: RDCERR("Unsupported descriptor heap mapping source: %s", ToStr(el.source).c_str()); break;
+  }
+}
+
+template <>
+void Deserialise(const VkDescriptorSetAndBindingMappingEXT &el)
+{
+  DeserialiseNext(el.pNext);
+  if(el.source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT &&
+     el.sourceData.constantOffset.pEmbeddedSampler)
+  {
+    Deserialise(*el.sourceData.constantOffset.pEmbeddedSampler);
+    delete el.sourceData.constantOffset.pEmbeddedSampler;
+  }
+  else if(el.source == VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT &&
+          el.sourceData.pushIndex.pEmbeddedSampler)
+  {
+    Deserialise(*el.sourceData.pushIndex.pEmbeddedSampler);
+    delete el.sourceData.pushIndex.pEmbeddedSampler;
+  }
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkShaderDescriptorSetAndBindingMappingInfoEXT &el)
+{
+  RDCASSERT(ser.IsReading() ||
+            el.sType == VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(mappingCount);
+  SERIALISE_MEMBER_ARRAY(pMappings, mappingCount);
+}
+
+template <>
+void Deserialise(const VkShaderDescriptorSetAndBindingMappingInfoEXT &el)
+{
+  DeserialiseNext(el.pNext);
+  for(uint32_t i = 0; el.pMappings && i < el.mappingCount; ++i)
+    Deserialise(el.pMappings[i]);
+  delete[] el.pMappings;
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkPhysicalDeviceDescriptorHeapFeaturesEXT &el)
+{
+  RDCASSERT(ser.IsReading() ||
+            el.sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(descriptorHeap);
+  SERIALISE_MEMBER(descriptorHeapCaptureReplay);
+}
+
+template <>
+void Deserialise(const VkPhysicalDeviceDescriptorHeapFeaturesEXT &el)
+{
+  DeserialiseNext(el.pNext);
+}
+
+template <typename SerialiserType>
+void DoSerialise(SerialiserType &ser, VkPhysicalDeviceDescriptorHeapPropertiesEXT &el)
+{
+  RDCASSERT(ser.IsReading() ||
+            el.sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT);
+  SerialiseNext(ser, el.sType, el.pNext);
+  SERIALISE_MEMBER(samplerHeapAlignment);
+  SERIALISE_MEMBER(resourceHeapAlignment);
+  SERIALISE_MEMBER(maxSamplerHeapSize);
+  SERIALISE_MEMBER(maxResourceHeapSize);
+  SERIALISE_MEMBER(minSamplerHeapReservedRange);
+  SERIALISE_MEMBER(minSamplerHeapReservedRangeWithEmbedded);
+  SERIALISE_MEMBER(minResourceHeapReservedRange);
+  SERIALISE_MEMBER(samplerDescriptorSize);
+  SERIALISE_MEMBER(imageDescriptorSize);
+  SERIALISE_MEMBER(bufferDescriptorSize);
+  SERIALISE_MEMBER(samplerDescriptorAlignment);
+  SERIALISE_MEMBER(imageDescriptorAlignment);
+  SERIALISE_MEMBER(bufferDescriptorAlignment);
+  SERIALISE_MEMBER(maxPushDataSize);
+  uint64_t opaqueDataSize = el.imageCaptureReplayOpaqueDataSize;
+  ser.Serialise("imageCaptureReplayOpaqueDataSize"_lit, opaqueDataSize);
+  if(ser.IsReading())
+    el.imageCaptureReplayOpaqueDataSize = (size_t)opaqueDataSize;
+  SERIALISE_MEMBER(maxDescriptorHeapEmbeddedSamplers);
+  SERIALISE_MEMBER(samplerYcbcrConversionCount);
+  SERIALISE_MEMBER(sparseDescriptorHeaps);
+  SERIALISE_MEMBER(protectedDescriptorHeaps);
+}
+
+template <>
+void Deserialise(const VkPhysicalDeviceDescriptorHeapPropertiesEXT &el)
+{
+  DeserialiseNext(el.pNext);
+}
+
+template <typename SerialiserType>
 void DoSerialise(SerialiserType &ser, VkDescriptorGetInfoEXT &el)
 {
   RDCASSERT(ser.IsReading() || el.sType == VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT);
@@ -16219,6 +16480,13 @@ INSTANTIATE_SERIALISE_TYPE(VkDependencyInfo);
 INSTANTIATE_SERIALISE_TYPE(VkDepthBiasInfoEXT);
 INSTANTIATE_SERIALISE_TYPE(VkDepthBiasRepresentationInfoEXT);
 INSTANTIATE_SERIALISE_TYPE(VkDescriptorAddressInfoEXT);
+INSTANTIATE_SERIALISE_TYPE(VkDescriptorSetAndBindingMappingEXT);
+INSTANTIATE_SERIALISE_TYPE(VkShaderDescriptorSetAndBindingMappingInfoEXT);
+INSTANTIATE_SERIALISE_TYPE(VkImageDescriptorInfoEXT);
+INSTANTIATE_SERIALISE_TYPE(VkTexelBufferDescriptorInfoEXT);
+INSTANTIATE_SERIALISE_TYPE(VkResourceDescriptorInfoEXT);
+INSTANTIATE_SERIALISE_TYPE(VkBindHeapInfoEXT);
+INSTANTIATE_SERIALISE_TYPE(VkPushDataInfoEXT);
 INSTANTIATE_SERIALISE_TYPE(VkDescriptorBufferBindingInfoEXT);
 INSTANTIATE_SERIALISE_TYPE(VkDescriptorBufferBindingPushDescriptorBufferHandleEXT);
 INSTANTIATE_SERIALISE_TYPE(VkDescriptorGetInfoEXT);
@@ -16387,6 +16655,8 @@ INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDepthStencilResolveProperties);
 INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorBufferDensityMapPropertiesEXT);
 INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorBufferFeaturesEXT);
 INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorBufferPropertiesEXT);
+INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorHeapFeaturesEXT);
+INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorHeapPropertiesEXT);
 INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorIndexingFeatures)
 INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDescriptorIndexingProperties)
 INSTANTIATE_SERIALISE_TYPE(VkPhysicalDeviceDeviceAddressCommandsFeaturesKHR);

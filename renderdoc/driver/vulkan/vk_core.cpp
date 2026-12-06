@@ -241,6 +241,10 @@ WrappedVulkan::WrappedVulkan()
 WrappedVulkan::~WrappedVulkan()
 {
   // records must be deleted before resource manager shutdown
+  for(auto &it : m_DescriptorHeapWrites)
+    it.second.chunk->Delete();
+  m_DescriptorHeapWrites.clear();
+
   if(m_FrameCaptureRecord)
   {
     RDCASSERT(m_FrameCaptureRecord->GetRefCount() == 1);
@@ -1167,6 +1171,10 @@ static const VkExtensionProperties supportedExtensions[] = {
     {
         VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME,
         VK_EXT_DESCRIPTOR_BUFFER_SPEC_VERSION,
+    },
+    {
+        VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME,
+        VK_EXT_DESCRIPTOR_HEAP_SPEC_VERSION,
     },
     {
         VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME,
@@ -2350,6 +2358,24 @@ VkResult WrappedVulkan::FilterDeviceExtensionProperties(VkPhysicalDevice physDev
         return true;
       }
 
+      if(!strcmp(ext.extensionName, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME))
+      {
+        if(instDevInfo->ext_KHR_get_physical_device_properties2)
+        {
+          VkPhysicalDeviceDescriptorHeapFeaturesEXT descFeats = {
+              VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT};
+          VkPhysicalDeviceFeatures2 baseFeats = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+          baseFeats.pNext = &descFeats;
+          ObjDisp(physDev)->GetPhysicalDeviceFeatures2(Unwrap(physDev), &baseFeats);
+          if(descFeats.descriptorHeapCaptureReplay)
+            return false;
+          if(!filterWarned)
+            RDCWARN("VkPhysicalDeviceDescriptorHeapFeaturesEXT.descriptorHeapCaptureReplay is false, "
+                    "can't support capture of VK_EXT_descriptor_heap");
+        }
+        return true;
+      }
+
       if(!strcmp(ext.extensionName, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME))
       {
         // require GPDP2
@@ -2696,6 +2722,73 @@ void WrappedVulkan::EndCaptureFrame(VkImage presentImage)
   m_FrameCaptureRecord->AddChunk(scope.Get());
 }
 
+void WrappedVulkan::RecordDescriptorHeapWrite(const VkHostAddressRangeEXT &destination, ResourceId resource,
+                                             Chunk *chunk)
+{
+  ResourceId memory;
+  uint64_t offset = 0;
+  LocateHeapWrite(destination, memory, offset);
+  SCOPED_LOCK(m_DescriptorHeapLock);
+  if(memory == ResourceId())
+  {
+    if(IsActiveCapturing(m_State))
+    {
+      m_FrameCaptureRecord->AddChunk(chunk);
+      if(resource != ResourceId())
+        GetResourceManager()->MarkResourceFrameReferenced(resource, eFrameRef_Read);
+    }
+    else
+    {
+      chunk->Delete();
+    }
+    return;
+  }
+  const uint64_t span = RDCMAX(uint64_t(destination.size), uint64_t(1));
+  for(auto it = m_DescriptorHeapWrites.lower_bound(make_rdcpair(memory, uint64_t(0)));
+      it != m_DescriptorHeapWrites.end() && it->first.first == memory;)
+  {
+    const uint64_t itOffset = it->first.second;
+    const uint64_t itSpan = RDCMAX(it->second.size, uint64_t(1));
+    if(itOffset < offset + span && offset < itOffset + itSpan)
+    {
+      if(it->second.chunk)
+        it->second.chunk->Delete();
+      it = m_DescriptorHeapWrites.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+  DescriptorHeapWrite &current = m_DescriptorHeapWrites[make_rdcpair(memory, offset)];
+  current.size = destination.size;
+  current.resource = resource;
+  if(IsActiveCapturing(m_State))
+  {
+    current.chunk = chunk->Duplicate();
+    m_FrameCaptureRecord->AddChunk(chunk);
+    GetResourceManager()->MarkResourceFrameReferenced(memory, eFrameRef_Read);
+    if(resource != ResourceId())
+      GetResourceManager()->MarkResourceFrameReferenced(resource, eFrameRef_Read);
+  }
+  else
+    current.chunk = chunk;
+}
+
+void WrappedVulkan::RetireDescriptorHeapMemory(ResourceId memory)
+{
+  {
+    SCOPED_LOCK(m_DescriptorHeapLock);
+    for(auto it = m_DescriptorHeapWrites.lower_bound(make_rdcpair(memory, uint64_t(0)));
+        it != m_DescriptorHeapWrites.end() && it->first.first == memory;)
+    {
+      it->second.chunk->Delete();
+      it = m_DescriptorHeapWrites.erase(it);
+    }
+  }
+  ForgetHeapMapping(memory);
+}
+
 void WrappedVulkan::FirstFrame()
 {
   // if we have to capture the first frame, begin capturing immediately
@@ -2852,6 +2945,21 @@ void WrappedVulkan::StartFrameCapture(DeviceOwnedWindow devWnd)
     RDCDEBUG("Attempting capture");
     m_FrameCaptureRecord->DeleteChunks();
     {
+      SCOPED_LOCK(m_DescriptorHeapLock);
+      for(auto it = m_DescriptorHeapWrites.begin(); it != m_DescriptorHeapWrites.end();)
+      {
+        const DescriptorHeapWrite &write = it->second;
+        if(write.resource != ResourceId() && !GetResourceManager()->GetResourceRecord(write.resource))
+        {
+          write.chunk->Delete();
+          it = m_DescriptorHeapWrites.erase(it);
+          continue;
+        }
+        m_FrameCaptureRecord->AddChunk(write.chunk->Duplicate());
+        ++it;
+      }
+    }
+    {
       SCOPED_LOCK(m_ImageStatesLock);
       for(auto it = m_ImageStates.begin(); it != m_ImageStates.end(); ++it)
       {
@@ -2865,6 +2973,17 @@ void WrappedVulkan::StartFrameCapture(DeviceOwnedWindow devWnd)
   GetResourceManager()->MarkResourceFrameReferenced(GetResID(m_Instance), eFrameRef_Read);
   GetResourceManager()->MarkResourceFrameReferenced(GetResID(m_Device), eFrameRef_Read);
   GetResourceManager()->MarkResourceFrameReferenced(GetResID(m_Queue), eFrameRef_Read);
+
+  {
+    SCOPED_LOCK(m_DescriptorHeapLock);
+    for(const auto &it : m_DescriptorHeapWrites)
+    {
+      if(it.second.resource != ResourceId())
+        GetResourceManager()->MarkResourceFrameReferenced(it.second.resource, eFrameRef_Read);
+      if(it.first.first != ResourceId())
+        GetResourceManager()->MarkResourceFrameReferenced(it.first.first, eFrameRef_Read);
+    }
+  }
 
   rdcarray<VkResourceRecord *> forced = GetForcedReferences();
 
@@ -4328,6 +4447,7 @@ void WrappedVulkan::ApplyInitialContents()
 
   // actually apply the initial contents here
   GetResourceManager()->ApplyInitialContents();
+  m_ReplayHeapBytes.clear();
 
   // close the final command buffer
   if(initStateCurCmd != VK_NULL_HANDLE)
@@ -5117,6 +5237,16 @@ bool WrappedVulkan::ProcessChunk(ReadSerialiser &ser, VulkanChunk chunk)
       return Serialise_vkCmdDrawIndexedIndirectCount2KHR(ser, VK_NULL_HANDLE, NULL);
     case VulkanChunk::vkCmdDrawIndirectCount2KHR:
       return Serialise_vkCmdDrawIndirectCount2KHR(ser, VK_NULL_HANDLE, NULL);
+    case VulkanChunk::vkWriteSamplerDescriptorsEXT:
+      return Serialise_vkWriteSamplerDescriptorsEXT(ser, VK_NULL_HANDLE, 0, NULL, NULL);
+    case VulkanChunk::vkWriteResourceDescriptorsEXT:
+      return Serialise_vkWriteResourceDescriptorsEXT(ser, VK_NULL_HANDLE, 0, NULL, NULL);
+    case VulkanChunk::vkCmdBindSamplerHeapEXT:
+      return Serialise_vkCmdBindSamplerHeapEXT(ser, VK_NULL_HANDLE, NULL);
+    case VulkanChunk::vkCmdBindResourceHeapEXT:
+      return Serialise_vkCmdBindResourceHeapEXT(ser, VK_NULL_HANDLE, NULL);
+    case VulkanChunk::vkCmdPushDataEXT:
+      return Serialise_vkCmdPushDataEXT(ser, VK_NULL_HANDLE, NULL);
 
     // chunks that are reserved but not yet serialised
     case VulkanChunk::vkResetCommandPool:
